@@ -1,0 +1,707 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Backrooms Co-op 40x40</title>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<style>
+  * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+  body { margin: 0; background: #000; color: #ddd; font-family: monospace; overflow: hidden; }
+  canvas { display: block; width: 100vw; height: 70vh; image-rendering: pixelated; }
+  #hud { height: 30vh; background: #111; border-top: 3px solid #332c18; display: flex; justify-content: space-between; align-items: center; padding: 0 10px; }
+  .pad { display: grid; grid-template-columns: repeat(3, 46px); gap: 4px; }
+  button { height: 46px; background: #222; color: #ddd; border: 2px solid #554b2c; font-size: 16px; font-weight: bold; border-radius: 6px; touch-action: manipulation; }
+  button:active { background: #554b2c; }
+  .actions { display: flex; flex-direction: column; gap: 6px; align-items: center; }
+  #sprint { width: 76px; height: 56px; background: #3b2e10; border: 2px solid #b88a1e; border-radius: 10px; font-size: 12px; color: #ffd466; }
+  #sprint:active { background: #b88a1e; color: #000; }
+  .sub-btn { height: 32px; font-size: 11px; padding: 0 8px; background: #1c2b22; border-color: #3a6b4c; color: #9fe8ba; }
+  #info { text-align: center; font-size: 11px; line-height: 1.45; }
+  #lobby { position: fixed; inset: 0; background: rgba(5,4,2,0.96); display: flex; flex-direction: column; justify-content: center; align-items: center; z-index: 20; padding: 20px; text-align: center; }
+  #lobby h1 { color: #d4b84a; margin: 0 0 8px 0; font-size: 22px; text-shadow: 0 0 10px #7a6318; }
+  #lobby p { color: #998f70; font-size: 12px; max-width: 320px; margin-bottom: 16px; }
+  .l-box { background: #17150e; border: 2px solid #4d4222; padding: 14px; border-radius: 10px; width: 100%; max-width: 300px; display: flex; flex-direction: column; gap: 10px; }
+  input { background: #000; border: 2px solid #66582c; color: #ffd466; font-family: monospace; font-size: 18px; text-align: center; padding: 8px; border-radius: 6px; width: 100%; }
+  .l-btn { height: 42px; font-size: 13px; background: #382f15; border-color: #8c7634; color: #fff; }
+  #status { color: #ff6666; font-size: 12px; min-height: 16px; }
+</style>
+</head>
+<body>
+
+<div id="lobby">
+  <h1>BACKROOMS 40×40</h1>
+  <p>Огромный лабиринт. Найдите 5 ключей, следите за зарядом фонаря и бегите от Сущности.</p>
+  <div class="l-box">
+    <button class="l-btn" onclick="startSolo()">ИГРАТЬ ОДНОМУ</button>
+    <hr style="border:0;border-top:1px solid #332c18;width:100%;margin:2px 0;">
+    <button class="l-btn" style="background:#1c3324;border-color:#3d7a52" onclick="hostGame()">СОЗДАТЬ КОМНАТУ</button>
+    <div style="display:flex;gap:6px;">
+      <input id="codeIn" type="tel" maxlength="4" placeholder="КОД (4 ЦИФРЫ)">
+      <button class="l-btn" style="width:110px;background:#1c2938;border-color:#3d5f85" onclick="joinGame()">ВОЙТИ</button>
+    </div>
+    <div id="status"></div>
+  </div>
+</div>
+
+<canvas id="c" width="240" height="150"></canvas>
+
+<div id="hud">
+  <div class="pad">
+    <div></div><button ontouchstart="mDir=1" ontouchend="mDir=0" onmousedown="mDir=1" onmouseup="mDir=0">▲</button><div></div>
+    <button ontouchstart="tDir=-1" ontouchend="tDir=0" onmousedown="tDir=-1" onmouseup="tDir=0">◄</button>
+    <button ontouchstart="mDir=-1" ontouchend="mDir=0" onmousedown="mDir=-1" onmouseup="mDir=0">▼</button>
+    <button ontouchstart="tDir=1" ontouchend="tDir=0" onmousedown="tDir=1" onmouseup="tDir=0">►</button>
+  </div>
+  <div id="info">
+    <span style="color:#ffd466;font-weight:bold">КЛЮЧИ: <span id="keys">0</span>/5</span> | <span style="color:#6cf">БАТ: <span id="bat">100</span>%</span><br>
+    <span style="color:#8f8">ВЫН: <span id="stam">100</span>%</span> | <span style="color:#f88">ПОБЕГОВ: <span id="esc">0</span></span><br>
+    <span id="roomTag" style="color:#888;font-size:10px">ОДИНОЧНЫЙ РЕЖИМ</span><br>
+    <div style="margin-top:3px;display:flex;gap:4px;justify-content:center;">
+      <button class="sub-btn" onclick="toggleFlash()">ФОНАРЬ</button>
+      <button class="sub-btn" style="background:#2c2238;border-color:#684d8a;color:#d6b8ff" onclick="pingMate()">МАЯК</button>
+    </div>
+  </div>
+  <div class="actions">
+    <button id="sprint" ontouchstart="sprinting=true" ontouchend="sprinting=false" onmousedown="sprinting=true" onmouseup="sprinting=false">БЕГ<br>(ШИФТ)</button>
+  </div>
+</div>
+
+<script>
+var SZ = 41; // 40x40 проходимая сетка (41 с внешними стенами)
+var TOTAL_KEYS = 5;
+var c = document.getElementById('c'), ctx = c.getContext('2d'), W = 240, H = 150;
+var img = ctx.createImageData(W, H), buf = img.data;
+
+var actx = null;
+function initAudio() {
+  if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
+  if (actx.state === 'suspended') actx.resume();
+}
+
+function playSound(type) {
+  try {
+    initAudio();
+    var t = actx.currentTime;
+    if (type === 'key') {
+      var o = actx.createOscillator(), g = actx.createGain();
+      o.type = 'triangle'; o.frequency.setValueAtTime(520, t); o.frequency.setValueAtTime(780, t + 0.08);
+      g.gain.setValueAtTime(0.25, t); g.gain.exponentialRampToValueAtTime(0.01, t + 0.25);
+      o.connect(g); g.connect(actx.destination); o.start(t); o.stop(t + 0.25);
+    } else if (type === 'bat') {
+      var o = actx.createOscillator(), g = actx.createGain();
+      o.type = 'sine'; o.frequency.setValueAtTime(300, t); o.frequency.linearRampToValueAtTime(600, t + 0.15);
+      g.gain.setValueAtTime(0.2, t); g.gain.exponentialRampToValueAtTime(0.01, t + 0.15);
+      o.connect(g); g.connect(actx.destination); o.start(t); o.stop(t + 0.15);
+    } else if (type === 'ping') {
+      var o = actx.createOscillator(), g = actx.createGain();
+      o.type = 'sine'; o.frequency.setValueAtTime(950, t); o.frequency.exponentialRampToValueAtTime(420, t + 0.35);
+      g.gain.setValueAtTime(0.18, t); g.gain.exponentialRampToValueAtTime(0.01, t + 0.35);
+      o.connect(g); g.connect(actx.destination); o.start(t); o.stop(t + 0.35);
+    } else if (type === 'whisper') {
+      var o = actx.createOscillator(), g = actx.createGain();
+      o.type = 'sawtooth'; o.frequency.setValueAtTime(55, t); o.frequency.linearRampToValueAtTime(38, t + 0.9);
+      g.gain.setValueAtTime(0.08, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.9);
+      o.connect(g); g.connect(actx.destination); o.start(t); o.stop(t + 0.9);
+    } else if (type === 'screamer') {
+      var freqs = [110, 233, 466, 890, 1420];
+      for (var i = 0; i < freqs.length; i++) {
+        var o = actx.createOscillator(), g = actx.createGain();
+        o.type = i % 2 === 0 ? 'sawtooth' : 'square';
+        o.frequency.setValueAtTime(freqs[i], t);
+        o.frequency.linearRampToValueAtTime(freqs[i] * 1.35, t + 0.25);
+        o.frequency.linearRampToValueAtTime(freqs[i] * 0.65, t + 1.1);
+        g.gain.setValueAtTime(0.28, t);
+        g.gain.exponentialRampToValueAtTime(0.01, t + 1.15);
+        o.connect(g); g.connect(actx.destination);
+        o.start(t); o.stop(t + 1.15);
+      }
+    }
+  } catch(e) {}
+}
+
+// Генерация процедурных текстур Backrooms
+var texWall = [], texPillar = [], texExit = [], texFloor = [], texCeil = [];
+for (var y = 0; y < 32; y++) {
+  for (var x = 0; x < 32; x++) {
+    var i = (y * 32 + x) * 3;
+    var n = ((x * 29 + y * 13) % 15) - 7;
+    var stripe = (x % 8 === 0) ? -14 : 0;
+    var trim = (y > 28) ? -45 : 0;
+    texWall[i] = Math.min(255, Math.max(0, 195 + n + stripe + trim));
+    texWall[i+1] = Math.min(255, Math.max(0, 178 + n + stripe + trim));
+    texWall[i+2] = Math.min(255, Math.max(0, 92 + n + stripe + trim));
+
+    var pGrid = (x === 0 || x === 31 || y === 0 || y === 31) ? -25 : 0;
+    texPillar[i] = 120 + n + pGrid;
+    texPillar[i+1] = 115 + n + pGrid;
+    texPillar[i+2] = 95 + n + pGrid;
+
+    if (x < 3 || x > 28 || y < 3) { texExit[i] = 20; texExit[i+1] = 60; texExit[i+2] = 30; }
+    else if (y > 6 && y < 13 && x > 6 && x < 25) { texExit[i] = 80; texExit[i+1] = 255; texExit[i+2] = 110; }
+    else { texExit[i] = 35 + n; texExit[i+1] = 135 + n; texExit[i+2] = 55 + n; }
+
+    var carpet = ((x + y) % 2 === 0) ? 6 : -6;
+    texFloor[i] = 105 + n + carpet;
+    texFloor[i+1] = 92 + n + carpet;
+    texFloor[i+2] = 48 + n + carpet;
+
+    var isLight = (x > 10 && x < 21 && y > 10 && y < 21);
+    var tile = (x % 16 === 0 || y % 16 === 0) ? -30 : 0;
+    if (isLight) { texCeil[i] = 245; texCeil[i+1] = 242; texCeil[i+2] = 215; }
+    else { texCeil[i] = 140 + n + tile; texCeil[i+1] = 132 + n + tile; texCeil[i+2] = 95 + n + tile; }
+  }
+}
+
+var map = [];
+var items = []; // {x, y, type: 'key'|'bat', active: true}
+var exitPos = { x: SZ - 2, y: SZ - 2 };
+
+function buildMaze() {
+  map = [];
+  for (var i = 0; i < SZ * SZ; i++) map[i] = 1;
+
+  function carve(cx, cy) {
+    map[cy * SZ + cx] = 0;
+    var dirs = [[0,-2],[2,0],[0,2],[-2,0]];
+    for (var i = dirs.length - 1; i > 0; i--) {
+      var j = Math.floor(Math.random() * (i + 1));
+      var tmp = dirs[i]; dirs[i] = dirs[j]; dirs[j] = tmp;
+    }
+    for (var d = 0; d < 4; d++) {
+      var nx = cx + dirs[d][0], ny = cy + dirs[d][1];
+      if (nx > 0 && nx < SZ - 1 && ny > 0 && ny < SZ - 1 && map[ny * SZ + nx] === 1) {
+        map[(cy + dirs[d][1]/2) * SZ + (cx + dirs[d][0]/2)] = 0;
+        carve(nx, ny);
+      }
+    }
+  }
+  carve(1, 1);
+
+  // Пробиваем дополнительные проходы и колонны для просторных залов Backrooms
+  for (var y = 2; y < SZ - 2; y++) {
+    for (var x = 2; x < SZ - 2; x++) {
+      if (map[y * SZ + x] === 1 && Math.random() < 0.24) {
+        map[y * SZ + x] = 0;
+      } else if (map[y * SZ + x] === 0 && x > 4 && y > 4 && Math.random() < 0.04) {
+        map[y * SZ + x] = 2; // Бетонная колонна
+      }
+    }
+  }
+
+  // Гарантируем чистую стартовую зону 3x3 для обоих игроков
+  for (var sy = 1; sy <= 3; sy++) {
+    for (var sx = 1; sx <= 3; sx++) map[sy * SZ + sx] = 0;
+  }
+
+  // Ставим дверь выхода в дальнем углу
+  exitPos = { x: SZ - 2, y: SZ - 2 };
+  map[(SZ - 3) * SZ + (SZ - 2)] = 0;
+  map[(SZ - 2) * SZ + (SZ - 3)] = 0;
+  map[exitPos.y * SZ + exitPos.x] = 3;
+
+  // Размещаем 5 ключей и 10 батареек по всему лабиринту 40x40
+  items = [];
+  function freeCell(minDist) {
+    var rx, ry, tries = 0;
+    do {
+      rx = Math.floor(Math.random() * (SZ - 2)) + 1;
+      ry = Math.floor(Math.random() * (SZ - 2)) + 1;
+      tries++;
+    } while ((map[ry * SZ + rx] !== 0 || Math.hypot(rx - 1.5, ry - 1.5) < minDist) && tries < 500);
+    return { x: rx + 0.5, y: ry + 0.5 };
+  }
+
+  for (var k = 0; k < TOTAL_KEYS; k++) {
+    var p = freeCell(8);
+    items.push({ x: p.x, y: p.y, type: 'key', active: true });
+  }
+  for (var b = 0; b < 10; b++) {
+    var p = freeCell(5);
+    items.push({ x: p.x, y: p.y, type: 'bat', active: true });
+  }
+}
+
+// Состояние игры
+var started = false, isHost = true, peer = null, conn = null;
+var px = 1.5, py = 1.5, pa = 0.78;
+var mate = { active: false, x: 1.5, y: 1.5, a: 0.78, flash: true, ping: 0 };
+var ent = { x: SZ - 5.5, y: SZ - 5.5, chase: false, anim: 0 };
+var keysFound = 0, battery = 100, stamina = 100, flashOn = true;
+var sprinting = false, mDir = 0, tDir = 0, bob = 0, lastTouchX = null;
+var screamerTimer = 0, winTimer = 0, pingTimer = 0, whisperCd = 200;
+var escapes = 0;
+try { escapes = Number(localStorage.getItem('br40_escapes')) || 0; } catch(e) {}
+document.getElementById('esc').innerText = escapes;
+
+function getCell(x, y) {
+  var tx = Math.floor(x), ty = Math.floor(y);
+  if (tx < 0 || tx >= SZ || ty < 0 || ty >= SZ) return 1;
+  return map[ty * SZ + tx];
+}
+
+function respawnMonster() {
+  var rx, ry, tries = 0;
+  do {
+    rx = Math.floor(Math.random() * (SZ - 4)) + 2;
+    ry = Math.floor(Math.random() * (SZ - 4)) + 2;
+    tries++;
+  } while ((map[ry * SZ + rx] !== 0 || Math.hypot(rx - px, ry - py) < 14) && tries < 500);
+  ent.x = rx + 0.5;
+  ent.y = ry + 0.5;
+  ent.chase = false;
+}
+
+function resetRound(generateNew) {
+  if (generateNew) buildMaze();
+  px = 1.5; py = 1.5; pa = 0.78;
+  mate.x = 1.5; mate.y = 1.5;
+  keysFound = 0; battery = 100; stamina = 100; flashOn = true;
+  document.getElementById('keys').innerText = '0';
+  document.getElementById('bat').innerText = '100';
+  respawnMonster();
+}
+
+// Управление камерой свайпом
+c.addEventListener('touchstart', function(e) {
+  if (e.touches && e.touches.length) lastTouchX = e.touches[0].clientX;
+});
+c.addEventListener('touchmove', function(e) {
+  if (lastTouchX !== null && e.touches && e.touches.length) {
+    pa += (e.touches[0].clientX - lastTouchX) * 0.011;
+    lastTouchX = e.touches[0].clientX;
+  }
+});
+c.addEventListener('touchend', function() { lastTouchX = null; });
+
+function toggleFlash() { flashOn = !flashOn; playSound('bat'); }
+function pingMate() {
+  pingTimer = 90;
+  playSound('ping');
+  if (conn && conn.open) conn.send({ t: 'ping' });
+}
+
+// Сетевой модуль (PeerJS)
+function startSolo() {
+  initAudio();
+  isHost = true;
+  resetRound(true);
+  document.getElementById('lobby').style.display = 'none';
+  started = true;
+}
+
+function hostGame() {
+  initAudio();
+  var code = String(Math.floor(1000 + Math.random() * 9000));
+  document.getElementById('status').innerText = 'Создание комнаты ' + code + '...';
+  peer = new Peer('br40-' + code);
+  peer.on('open', function() {
+    isHost = true;
+    resetRound(true);
+    document.getElementById('roomTag').innerText = 'КОД КОМНАТЫ: ' + code;
+    document.getElementById('roomTag').style.color = '#ffd466';
+    document.getElementById('lobby').style.display = 'none';
+    started = true;
+  });
+  peer.on('connection', function(cConn) {
+    conn = cConn;
+    mate.active = true;
+    mate.x = 1.5; mate.y = 1.5;
+    setupConn();
+    // Отправляем гостю сгенерированную карту 40x40 и предметы
+    conn.on('open', function() {
+      conn.send({ t: 'init', map: map, items: items, ent: ent, keys: keysFound });
+    });
+  });
+  peer.on('error', function(err) {
+    document.getElementById('status').innerText = 'Ошибка сети: ' + err.type;
+  });
+}
+
+function joinGame() {
+  initAudio();
+  var code = document.getElementById('codeIn').value.trim();
+  if (code.length !== 4) { document.getElementById('status').innerText = 'Введите 4 цифры кода!'; return; }
+  document.getElementById('status').innerText = 'Подключение к ' + code + '...';
+  peer = new Peer();
+  peer.on('open', function() {
+    isHost = false;
+    conn = peer.connect('br40-' + code);
+    conn.on('open', function() {
+      mate.active = true;
+      document.getElementById('roomTag').innerText = 'КОМНАТА: ' + code;
+      document.getElementById('roomTag').style.color = '#6cf';
+      document.getElementById('lobby').style.display = 'none';
+      started = true;
+      setupConn();
+    });
+  });
+  peer.on('error', function() {
+    document.getElementById('status').innerText = 'Комната не найдена!';
+  });
+}
+
+function setupConn() {
+  conn.on('data', function(d) {
+    if (d.t === 'init') {
+      map = d.map;
+      items = d.items;
+      ent = d.ent;
+      keysFound = d.keys;
+      px = 1.5; py = 1.5; pa = 0.78;
+      document.getElementById('keys').innerText = keysFound;
+    } else if (d.t === 'state') {
+      mate.x = d.x; mate.y = d.y; mate.a = d.a; mate.flash = d.f;
+      if (!isHost && d.ent) { ent.x = d.ent.x; ent.y = d.ent.y; ent.chase = d.ent.chase; }
+    } else if (d.t === 'pickup') {
+      if (items[d.idx] && items[d.idx].active) {
+        items[d.idx].active = false;
+        if (items[d.idx].type === 'key') {
+          keysFound++;
+          document.getElementById('keys').innerText = keysFound;
+          playSound('key');
+        }
+      }
+    } else if (d.t === 'ping') {
+      mate.ping = 90;
+      playSound('ping');
+    } else if (d.t === 'win') {
+      triggerWin(false);
+    }
+  });
+}
+
+function triggerWin(sendNet) {
+  if (winTimer > 0) return;
+  winTimer = 90;
+  escapes++;
+  try { localStorage.setItem('br40_escapes', escapes); } catch(e) {}
+  document.getElementById('esc').innerText = escapes;
+  playSound('key');
+  if (sendNet && conn && conn.open) conn.send({ t: 'win' });
+  setTimeout(function() {
+    if (isHost) {
+      resetRound(true);
+      if (conn && conn.open) conn.send({ t: 'init', map: map, items: items, ent: ent, keys: 0 });
+    }
+  }, 2500);
+}
+
+function hasLOS(x1, y1, x2, y2) {
+  var d = Math.hypot(x2 - x1, y2 - y1);
+  var steps = Math.ceil(d * 4);
+  for (var i = 1; i < steps; i++) {
+    var t = i / steps;
+    if (getCell(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t) !== 0) return false;
+  }
+  return true;
+}
+
+// Главный игровой цикл
+setInterval(function() {
+  if (!started) return;
+
+  if (screamerTimer > 0) screamerTimer--;
+  if (winTimer > 0) winTimer--;
+  if (pingTimer > 0) pingTimer--;
+  if (mate.ping > 0) mate.ping--;
+
+  // Движение и спринт
+  if (tDir !== 0) pa += tDir * 0.075;
+  var canSprint = sprinting && stamina > 5 && mDir !== 0;
+  var spd = canSprint ? 0.14 : 0.085;
+  if (canSprint) stamina = Math.max(0, stamina - 0.8);
+  else stamina = Math.min(100, stamina + 0.35);
+  document.getElementById('stam').innerText = Math.floor(stamina);
+
+  if (mDir !== 0 && screamerTimer === 0) {
+    var nx = px + Math.cos(pa) * mDir * spd;
+    var ny = py + Math.sin(pa) * mDir * spd;
+    if (getCell(nx, py) === 0) { px = nx; bob += canSprint ? 0.45 : 0.28; }
+    if (getCell(px, ny) === 0) { py = ny; bob += canSprint ? 0.45 : 0.28; }
+  }
+
+  // Расход батареи фонарика
+  if (flashOn && battery > 0) {
+    battery = Math.max(0, battery - 0.025);
+    if (battery <= 0) flashOn = false;
+    document.getElementById('bat').innerText = Math.floor(battery);
+  }
+
+  // Подбор ключей и батареек
+  for (var i = 0; i < items.length; i++) {
+    var it = items[i];
+    if (it.active && Math.hypot(px - it.x, py - it.y) < 0.65) {
+      it.active = false;
+      if (it.type === 'key') {
+        keysFound++;
+        document.getElementById('keys').innerText = keysFound;
+        playSound('key');
+      } else {
+        battery = Math.min(100, battery + 45);
+        flashOn = true;
+        document.getElementById('bat').innerText = Math.floor(battery);
+        playSound('bat');
+      }
+      if (conn && conn.open) conn.send({ t: 'pickup', idx: i });
+    }
+  }
+
+  // Проверка выхода (зелёная дверь в дальнем углу)
+  if (keysFound >= TOTAL_KEYS && Math.hypot(px - (exitPos.x + 0.5), py - (exitPos.y + 0.5)) < 1.35) {
+    triggerWin(true);
+  }
+
+  // ИИ Сущности (считает хост, либо соло-игрок)
+  ent.anim += 0.25;
+  var distToEnt = Math.hypot(px - ent.x, py - ent.y);
+  if (isHost) {
+    var tx = px, ty = py;
+    var d1 = Math.hypot(px - ent.x, py - ent.y);
+    var d2 = mate.active ? Math.hypot(mate.x - ent.x, mate.y - ent.y) : 9999;
+    if (d2 < d1) { tx = mate.x; ty = mate.y; }
+    var targetDist = Math.min(d1, d2);
+
+    if (targetDist < 13 && hasLOS(ent.x, ent.y, tx, ty)) {
+      ent.chase = true;
+    } else if (targetDist > 22) {
+      ent.chase = false;
+    }
+
+    var eSpd = ent.chase ? 0.068 : 0.032;
+    var edx = tx - ent.x, edy = ty - ent.y, ed = Math.hypot(edx, edy);
+    if (ed > 0.1) {
+      var enx = ent.x + (edx / ed) * eSpd;
+      var eny = ent.y + (edy / ed) * eSpd;
+      if (getCell(enx, ent.y) === 0) ent.x = enx;
+      else if (getCell(ent.x, eny) === 0) ent.y = eny;
+      else {
+        // Обход углов лабиринта
+        var sideAng = Math.atan2(edy, edx) + 1.2;
+        var sx = ent.x + Math.cos(sideAng) * eSpd, sy = ent.y + Math.sin(sideAng) * eSpd;
+        if (getCell(sx, sy) === 0) { ent.x = sx; ent.y = sy; }
+      }
+      if (getCell(ent.x, eny) === 0) ent.y = eny;
+    }
+  }
+
+  // Столкновение с Сущностью -> Скример и отброс на старт
+  if (distToEnt < 0.65 && screamerTimer === 0) {
+    screamerTimer = 42;
+    playSound('screamer');
+    px = 1.5; py = 1.5;
+    if (isHost) respawnMonster();
+  }
+
+  // Случайные жуткие шёпоты вдалеке
+  whisperCd--;
+  if (whisperCd <= 0) {
+    if (distToEnt < 18) playSound('whisper');
+    whisperCd = 180 + Math.floor(Math.random() * 250);
+  }
+
+  // Отправка позиции по сети
+  if (conn && conn.open) {
+    conn.send({ t: 'state', x: px, y: py, a: pa, f: flashOn, ent: isHost ? ent : null });
+  }
+
+  // --- 3D РЕЙКАСТИНГ ---
+  var dirX = Math.cos(pa), dirY = Math.sin(pa);
+  var planeX = -dirY * 0.66, planeY = dirX * 0.66;
+  var lightRange = flashOn ? (4.5 + (battery / 100) * 5.5) : 2.1;
+  var flicker = (distToEnt < 7 && Math.random() < 0.25) ? 0.35 : 1.0;
+
+  // Пол и потолок
+  for (var y = H / 2 + 1; y < H; y++) {
+    var p = y - H / 2, rowDist = (0.5 * H) / p;
+    var stepX = rowDist * (2 * planeX) / W, stepY = rowDist * (2 * planeY) / W;
+    var fx = px + rowDist * (dirX - planeX), fy = py + rowDist * (dirY - planeY);
+    var shade = Math.max(0.03, (1 - rowDist / lightRange)) * flicker;
+    for (var x = 0; x < W; x++) {
+      var tx = Math.floor((fx - Math.floor(fx)) * 32) & 31;
+      var ty = Math.floor((fy - Math.floor(fy)) * 32) & 31;
+      var ti = (ty * 32 + tx) * 3;
+      var fi = (y * W + x) * 4, ci = ((H - y - 1) * W + x) * 4;
+      buf[fi] = texFloor[ti] * shade; buf[fi+1] = texFloor[ti+1] * shade; buf[fi+2] = texFloor[ti+2] * shade; buf[fi+3] = 255;
+      buf[ci] = texCeil[ti] * shade; buf[ci+1] = texCeil[ti+1] * shade; buf[ci+2] = texCeil[ti+2] * shade; buf[ci+3] = 255;
+      fx += stepX; fy += stepY;
+    }
+  }
+
+  // Стены
+  var zBuf = [];
+  for (var x = 0; x < W; x++) {
+    var camX = 2 * x / W - 1;
+    var rdx = dirX + planeX * camX, rdy = dirY + planeY * camX;
+    var mx = Math.floor(px), my = Math.floor(py);
+    var ddx = Math.abs(1 / (rdx || 0.0001)), ddy = Math.abs(1 / (rdy || 0.0001));
+    var stepX, stepY, sdx, sdy, hit = 0, side = 0, wType = 1;
+    if (rdx < 0) { stepX = -1; sdx = (px - mx) * ddx; } else { stepX = 1; sdx = (mx + 1.0 - px) * ddx; }
+    if (rdy < 0) { stepY = -1; sdy = (py - my) * ddy; } else { stepY = 1; sdy = (my + 1.0 - py) * ddy; }
+    while (hit === 0) {
+      if (sdx < sdy) { sdx += ddx; mx += stepX; side = 0; } else { sdy += ddy; my += stepY; side = 1; }
+      wType = getCell(mx, my);
+      if (wType !== 0) hit = 1;
+    }
+    var perpDist = (side === 0) ? (sdx - ddx) : (sdy - ddy);
+    zBuf[x] = perpDist;
+    var lh = Math.floor(H / perpDist);
+    var ds = Math.max(0, Math.floor(-lh / 2 + H / 2));
+    var de = Math.min(H - 1, Math.floor(lh / 2 + H / 2));
+    var wallX = (side === 0) ? (py + perpDist * rdy) : (px + perpDist * rdx);
+    wallX -= Math.floor(wallX);
+    var tx = Math.floor(wallX * 32);
+    if ((side === 0 && rdx > 0) || (side === 1 && rdy < 0)) tx = 31 - tx;
+    var shade = Math.max(0.04, (1 - perpDist / lightRange)) * (side === 1 ? 0.78 : 1) * flicker;
+    var tex = wType === 2 ? texPillar : (wType === 3 ? texExit : texWall);
+    if (wType === 3) shade = Math.max(0.45, shade); // Выход светится в темноте
+    for (var y = ds; y <= de; y++) {
+      var d = y * 256 - H * 128 + lh * 128;
+      var ty = Math.floor(((d * 32) / lh) / 256) & 31;
+      var ti = (ty * 32 + tx) * 3, bi = (y * W + x) * 4;
+      buf[bi] = tex[ti] * shade; buf[bi+1] = tex[ti+1] * shade; buf[bi+2] = tex[ti+2] * shade; buf[bi+3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+
+  // Спрайты (предметы, напарник, Сущность)
+  var sprites = [];
+  for (var i = 0; i < items.length; i++) {
+    if (items[i].active) sprites.push({ x: items[i].x, y: items[i].y, t: items[i].type, d: Math.hypot(items[i].x - px, items[i].y - py) });
+  }
+  if (mate.active) sprites.push({ x: mate.x, y: mate.y, t: 'mate', d: Math.hypot(mate.x - px, mate.y - py) });
+  sprites.push({ x: ent.x, y: ent.y, t: 'ent', d: distToEnt });
+  sprites.sort(function(a, b) { return b.d - a.d; });
+
+  var invDet = 1.0 / (planeX * dirY - dirX * planeY);
+  for (var i = 0; i < sprites.length; i++) {
+    var s = sprites[i];
+    if (s.d > lightRange + 2 && s.t !== 'ent') continue;
+    var sx = s.x - px, sy = s.y - py;
+    var transX = invDet * (dirY * sx - dirX * sy);
+    var transY = invDet * (-planeY * sx + planeX * sy);
+    if (transY > 0.2) {
+      var scrX = Math.floor((W / 2) * (1 + transX / transY));
+      var spH = Math.abs(Math.floor(H / transY));
+      var col = Math.max(0, Math.min(W - 1, scrX));
+      if (zBuf[col] > transY) {
+        if (s.t === 'key') {
+          var kw = spH * 0.25, kx = scrX - kw / 2, ky = H / 2 + spH * 0.12;
+          ctx.fillStyle = '#ffd700'; ctx.fillRect(kx, ky, kw, kw * 0.45);
+          ctx.fillRect(kx + kw * 0.35, ky + kw * 0.45, kw * 0.3, kw * 0.65);
+        } else if (s.t === 'bat') {
+          var bw = spH * 0.22, bx = scrX - bw / 2, by = H / 2 + spH * 0.18;
+          ctx.fillStyle = '#222'; ctx.fillRect(bx, by, bw, bw * 0.9);
+          ctx.fillStyle = '#0f8'; ctx.fillRect(bx + bw * 0.15, by + bw * 0.2, bw * 0.7, bw * 0.5);
+        } else if (s.t === 'mate') {
+          var mw = spH * 0.48, mx0 = scrX - mw / 2, mt0 = H / 2 - spH * 0.45;
+          ctx.fillStyle = '#d4b429'; ctx.fillRect(mx0 + mw * 0.15, mt0 + spH * 0.2, mw * 0.7, spH * 0.7); // Костюм химзащиты
+          ctx.fillStyle = '#222'; ctx.fillRect(mx0 + mw * 0.25, mt0 + spH * 0.04, mw * 0.5, spH * 0.2);
+          ctx.fillStyle = '#6cf'; ctx.fillRect(mx0 + mw * 0.3, mt0 + spH * 0.08, mw * 0.4, spH * 0.09); // Визор
+          if (mate.flash) {
+            ctx.fillStyle = 'rgba(255,250,200,0.8)';
+            ctx.beginPath(); ctx.arc(mx0 + mw * 0.85, mt0 + spH * 0.45, mw * 0.14, 0, 6.283); ctx.fill();
+          }
+        } else if (s.t === 'ent') {
+          // Жуткая высокая Сущность (Бактерия / Слендер)
+          var eh = spH * 1.18, ew = eh * 0.42, ex0 = scrX - ew / 2, et0 = H / 2 - eh * 0.52;
+          var twitch = Math.sin(ent.anim * 3) * (ew * 0.08);
+          ctx.fillStyle = '#050505';
+          // Длинные костлявые руки и тело
+          ctx.fillRect(ex0 + ew * 0.32 + twitch, et0 + eh * 0.15, ew * 0.36, eh * 0.78);
+          ctx.fillRect(ex0 + twitch * 1.5, et0 + eh * 0.18, ew * 0.14, eh * 0.72);
+          ctx.fillRect(ex0 + ew * 0.86 - twitch * 1.5, et0 + eh * 0.18, ew * 0.14, eh * 0.72);
+          // Искажённая голова
+          ctx.fillRect(ex0 + ew * 0.26 - twitch, et0, ew * 0.48, eh * 0.2);
+          // Светящиеся красные глаза
+          ctx.fillStyle = '#ff1111';
+          ctx.fillRect(ex0 + ew * 0.33 - twitch, et0 + eh * 0.06, ew * 0.1, eh * 0.04);
+          ctx.fillRect(ex0 + ew * 0.57 - twitch, et0 + eh * 0.06, ew * 0.1, eh * 0.04);
+          ctx.fillRect(ex0 + ew * 0.45 - twitch, et0 + eh * 0.03, ew * 0.08, eh * 0.03);
+          // Пасть
+          ctx.fillStyle = '#900';
+          ctx.fillRect(ex0 + ew * 0.36 - twitch, et0 + eh * 0.13, ew * 0.28, eh * 0.04);
+        }
+      }
+    }
+  }
+
+  // VHS помехи при приближении Сущности
+  if (distToEnt < 10) {
+    var intensity = (10 - distToEnt) / 10;
+    ctx.fillStyle = 'rgba(255,255,255,' + (intensity * 0.18) + ')';
+    for (var g = 0; g < Math.floor(intensity * 18); g++) {
+      ctx.fillRect(0, Math.random() * H, W, 1 + Math.random() * 2);
+    }
+  }
+
+  // Маяк напарника (стрелка на экране)
+  if (mate.active && (mate.ping > 0 || pingTimer > 0)) {
+    var angToMate = Math.atan2(mate.y - py, mate.x - px) - pa;
+    while (angToMate < -Math.PI) angToMate += 6.283;
+    while (angToMate > Math.PI) angToMate -= 6.283;
+    var indX = Math.max(12, Math.min(W - 12, W / 2 + (angToMate / 0.8) * (W / 2)));
+    ctx.fillStyle = '#0ff';
+    ctx.fillRect(indX - 4, 8, 8, 8);
+  }
+
+  // Мини-радар в левом верхнем углу (показывает область 15x15 вокруг игрока)
+  var rRad = 7, rScale = 3;
+  ctx.fillStyle = 'rgba(0,0,0,0.65)';
+  ctx.fillRect(3, 3, (rRad * 2 + 1) * rScale + 2, (rRad * 2 + 1) * rScale + 2);
+  var ptx = Math.floor(px), pty = Math.floor(py);
+  for (var dy = -rRad; dy <= rRad; dy++) {
+    for (var dx = -rRad; dx <= rRad; dx++) {
+      var cell = getCell(ptx + dx, pty + dy);
+      if (cell !== 0) {
+        ctx.fillStyle = cell === 3 ? '#0f4' : (cell === 2 ? '#776' : '#857438');
+        ctx.fillRect(4 + (dx + rRad) * rScale, 4 + (dy + rRad) * rScale, rScale, rScale);
+      }
+    }
+  }
+  // Точка напарника и игрока на радаре
+  if (mate.active) {
+    var mdx = Math.floor(mate.x) - ptx, mdy = Math.floor(mate.y) - pty;
+    if (Math.abs(mdx) <= rRad && Math.abs(mdy) <= rRad) {
+      ctx.fillStyle = '#0ff';
+      ctx.fillRect(4 + (mdx + rRad) * rScale, 4 + (mdy + rRad) * rScale, rScale, rScale);
+    }
+  }
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(4 + rRad * rScale, 4 + rRad * rScale, rScale, rScale);
+
+  // Полноэкранный Скример
+  if (screamerTimer > 0) {
+    var sx = (Math.random() - 0.5) * 18, sy = (Math.random() - 0.5) * 18;
+    ctx.fillStyle = screamerTimer % 2 === 0 ? '#1a0000' : '#000';
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#080808';
+    ctx.beginPath(); ctx.arc(W/2 + sx, H/2 + sy, 58, 0, 6.283); ctx.fill();
+    ctx.fillStyle = '#f00';
+    ctx.fillRect(W/2 - 28 + sx, H/2 - 20 + sy, 16, 10);
+    ctx.fillRect(W/2 + 12 + sx, H/2 - 20 + sy, 16, 10);
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(W/2 - 22 + sx, H/2 - 17 + sy, 5, 5);
+    ctx.fillRect(W/2 + 18 + sx, H/2 - 17 + sy, 5, 5);
+    ctx.fillStyle = '#500';
+    ctx.fillRect(W/2 - 24 + sx, H/2 + 8 + sy, 48, 34);
+    ctx.fillStyle = '#ddd';
+    for (var z = 0; z < 6; z++) {
+      ctx.fillRect(W/2 - 20 + z * 8 + sx, H/2 + 8 + sy, 4, 9);
+      ctx.fillRect(W/2 - 20 + z * 8 + sx, H/2 + 33 + sy, 4, 9);
+    }
+  }
+
+  // Экран победы
+  if (winTimer > 0) {
+    ctx.fillStyle = 'rgba(0, 40, 15, 0.85)';
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#6f8';
+    ctx.font = 'bold 16px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('ВЫ СБЕЖАЛИ С УРОВНЯ!', W / 2, H / 2);
+  }
+}, 35);
+</script>
+</body>
+</html>

@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<style>
+  body { margin: 0; background: #000; color: #fff; font-family: monospace; overflow: hidden; user-select: none; }
+  canvas { display: block; width: 100vw; height: 70vh; image-rendering: pixelated; }
+  #hud { height: 30vh; background: #1a1a1a; border-top: 3px solid #444; display: flex; justify-content: space-between; align-items: center; padding: 0 8px; }
+  .pad { display: grid; grid-template-columns: repeat(3, 44px); gap: 3px; }
+  button { height: 44px; background: #333; color: #ddd; border: 2px solid #666; font-size: 16px; font-weight: bold; border-radius: 6px; }
+  button:active { background: #666; }
+  .act { display: flex; flex-direction: column; gap: 5px; align-items: center; }
+  #fire { width: 72px; height: 72px; background: #800; border: 3px solid #d33; border-radius: 50%; font-size: 14px; color: #fff; }
+  #fire:active { background: #d00; }
+  .sub-btn { height: 32px; font-size: 11px; padding: 0 8px; background: #264; border-color: #4a7; }
+  #info { text-align: center; font-size: 12px; line-height: 1.4; }
+</style>
+</head>
+<body>
+<canvas id="c" width="240" height="150"></canvas>
+<div id="hud">
+  <div class="pad">
+    <div></div><button ontouchstart="mDir=1" ontouchend="mDir=0" onmousedown="mDir=1" onmouseup="mDir=0">▲</button><div></div>
+    <button ontouchstart="tDir=-1" ontouchend="tDir=0" onmousedown="tDir=-1" onmouseup="tDir=0">◄</button>
+    <button ontouchstart="mDir=-1" ontouchend="mDir=0" onmousedown="mDir=-1" onmouseup="mDir=0">▼</button>
+    <button ontouchstart="tDir=1" ontouchend="tDir=0" onmousedown="tDir=1" onmouseup="tDir=0">►</button>
+  </div>
+  <div id="info">
+    <span style="color:#f44;font-weight:bold">HP: <span id="hp">100</span>%</span> | <span style="color:#4f4;font-weight:bold">ФРАГИ: <span id="kl">0</span></span><br>
+    <span style="color:#fc0;font-weight:bold">РЕКОРД: <span id="best">0</span></span> | <span style="color:#4af" id="wp">ДРОБОВИК</span><br>
+    <div style="margin-top:4px;display:flex;gap:4px;justify-content:center;">
+      <button class="sub-btn" onclick="swWep()">ОРУЖИЕ</button>
+      <button class="sub-btn" style="background:#247;border-color:#48d" onclick="useDoor()">ДВЕРЬ</button>
+    </div>
+  </div>
+  <button id="fire" ontouchstart="sh()" onclick="sh()">ОГОНЬ</button>
+</div>
+<script>
+var c = document.getElementById('c'), ctx = c.getContext('2d'), W = 240, H = 150;
+var img = ctx.createImageData(W, H), buf = img.data;
+
+var actx = null;
+function snd(type) {
+  try {
+    if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
+    if (actx.state === 'suspended') actx.resume();
+    var o = actx.createOscillator(), g = actx.createGain(), t = actx.currentTime;
+    o.connect(g); g.connect(actx.destination);
+    if (type === 'shot') {
+      o.type = 'sawtooth'; o.frequency.setValueAtTime(140, t); o.frequency.exponentialRampToValueAtTime(25, t + 0.18);
+      g.gain.setValueAtTime(0.3, t); g.gain.exponentialRampToValueAtTime(0.01, t + 0.18);
+      o.start(t); o.stop(t + 0.18);
+    } else if (type === 'plasma') {
+      o.type = 'square'; o.frequency.setValueAtTime(650, t); o.frequency.exponentialRampToValueAtTime(120, t + 0.12);
+      g.gain.setValueAtTime(0.2, t); g.gain.exponentialRampToValueAtTime(0.01, t + 0.12);
+      o.start(t); o.stop(t + 0.12);
+    } else if (type === 'hit') {
+      o.type = 'triangle'; o.frequency.setValueAtTime(220, t); o.frequency.linearRampToValueAtTime(70, t + 0.1);
+      g.gain.setValueAtTime(0.25, t); g.gain.linearRampToValueAtTime(0.01, t + 0.1);
+      o.start(t); o.stop(t + 0.1);
+    } else if (type === 'door') {
+      o.type = 'sine'; o.frequency.setValueAtTime(90, t); o.frequency.linearRampToValueAtTime(160, t + 0.25);
+      g.gain.setValueAtTime(0.2, t); g.gain.linearRampToValueAtTime(0.01, t + 0.25);
+      o.start(t); o.stop(t + 0.25);
+    } else if (type === 'heal') {
+      o.type = 'sine'; o.frequency.setValueAtTime(350, t); o.frequency.linearRampToValueAtTime(700, t + 0.15);
+      g.gain.setValueAtTime(0.2, t); g.gain.linearRampToValueAtTime(0.01, t + 0.15);
+      o.start(t); o.stop(t + 0.15);
+    }
+  } catch(e) {}
+}
+
+// 1-кирпич, 2-металл, 3-дверь, 0-пусто
+var baseMap = [
+  ["1","1","1","1","1","1","1","1","1","1"],
+  ["1","0","0","0","1","0","0","0","0","1"],
+  ["1","0","2","0","3","0","1","1","0","1"],
+  ["1","0","2","0","1","0","0","0","0","1"],
+  ["1","0","0","0","1","2","3","2","0","1"],
+  ["1","1","3","1","1","0","0","0","0","1"],
+  ["1","0","0","0","0","0","2","2","0","1"],
+  ["1","0","1","1","0","0","0","0","0","1"],
+  ["1","0","0","0","0","0","0","0","0","1"],
+  ["1","1","1","1","1","1","1","1","1","1"]
+];
+var map = JSON.parse(JSON.stringify(baseMap));
+
+var texBrick = [], texMetal = [], texDoor = [], texFloor = [];
+for (var y = 0; y < 32; y++) {
+  for (var x = 0; x < 32; x++) {
+    var i = (y * 32 + x) * 3, n = ((x * 37 + y * 17) % 19) - 9;
+    var row = Math.floor(y / 8), bx = (x + (row % 2) * 8) % 16;
+    if (y % 8 === 0 || bx === 0) { texBrick[i] = 45+n; texBrick[i+1] = 40+n; texBrick[i+2] = 40+n; }
+    else { texBrick[i] = 155+n*2; texBrick[i+1] = 48+n; texBrick[i+2] = 38+n; }
+    if (x===0||x===31||y===0||y===31) { texMetal[i]=35; texMetal[i+1]=40; texMetal[i+2]=45; }
+    else { texMetal[i]=85+n; texMetal[i+1]=90+n; texMetal[i+2]=98+n; }
+    if (x<3||x>28||y<3||y>28) { texDoor[i]=30; texDoor[i+1]=50; texDoor[i+2]=90; }
+    else if (x===15||x===16) { texDoor[i]=220; texDoor[i+1]=180; texDoor[i+2]=20; }
+    else { texDoor[i]=40+n; texDoor[i+1]=90+n; texDoor[i+2]=170+n; }
+    var grid = (x % 16 === 0 || y % 16 === 0) ? 0.6 : 1;
+    texFloor[i] = (65+n)*grid; texFloor[i+1] = (58+n)*grid; texFloor[i+2] = (54+n)*grid;
+  }
+}
+
+var px = 1.5, py = 1.5, pa = 0.5, ex = 7.5, ey = 7.5, eHp = 1, eMax = 1, isBoss = false;
+var hx = 8.5, hy = 1.5, hp = 100, kl = 0, wep = 0, sAnim = 0, eHit = 0, hFlash = 0, cd = 0, bob = 0, mDir = 0, tDir = 0, lastTouchX = null;
+var bestKl = 0;
+try { bestKl = Number(localStorage.getItem('doom_best')) || 0; } catch(e) {}
+document.getElementById('best').innerText = bestKl;
+
+c.addEventListener('touchstart', function(e) { lastTouchX = e.touches[0].clientX; });
+c.addEventListener('touchmove', function(e) {
+  if (lastTouchX !== null) { pa += (e.touches[0].clientX - lastTouchX) * 0.012; lastTouchX = e.touches[0].clientX; }
+});
+c.addEventListener('touchend', function() { lastTouchX = null; });
+
+function getCell(x, y) { var tx = Math.floor(x), ty = Math.floor(y); return (tx < 0 || tx > 9 || ty < 0 || ty > 9) ? '1' : map[ty][tx]; }
+function swWep() { wep = 1 - wep; document.getElementById('wp').innerText = wep === 0 ? 'ДРОБОВИК' : 'ПЛАЗМОГАН'; }
+function useDoor() {
+  var tx = Math.floor(px + Math.cos(pa) * 1.1), ty = Math.floor(py + Math.sin(pa) * 1.1);
+  if (tx >= 0 && tx <= 9 && ty >= 0 && ty <= 9 && map[ty][tx] === '3') { map[ty][tx] = '0'; snd('door'); }
+}
+function rndPos() {
+  var x, y;
+  do { x = Math.floor(Math.random() * 8) + 1.5; y = Math.floor(Math.random() * 8) + 1.5; }
+  while (getCell(x, y) !== '0' || Math.hypot(x - px, y - py) < 2.5);
+  return [x, y];
+}
+function spawnEnemy() {
+  var p = rndPos(); ex = p[0]; ey = p[1];
+  isBoss = (kl > 0 && kl % 5 === 0);
+  eMax = isBoss ? 5 : 1; eHp = eMax;
+}
+function hasLineOfSight(x1, y1, x2, y2) {
+  var steps = Math.ceil(Math.hypot(x2 - x1, y2 - y1) * 5);
+  for (var i = 1; i < steps; i++) {
+    var t = i / steps;
+    if (getCell(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t) !== '0') return false;
+  }
+  return true;
+}
+function sh() {
+  if (sAnim > 0) return;
+  sAnim = wep === 0 ? 7 : 3;
+  snd(wep === 0 ? 'shot' : 'plasma');
+  var dx = ex - px, dy = ey - py, d = Math.hypot(dx, dy), ang = Math.atan2(dy, dx) - pa;
+  while (ang < -Math.PI) ang += 6.283; while (ang > Math.PI) ang -= 6.283;
+  var spread = wep === 0 ? 0.28 : 0.16;
+  if (Math.abs(ang) < spread && d < 8 && hasLineOfSight(px, py, ex, ey)) {
+    eHp -= (wep === 0 ? 2 : 1); eHit = 5;
+    if (eHp <= 0) {
+      kl += (isBoss ? 3 : 1);
+      document.getElementById('kl').innerText = kl;
+      if (kl > bestKl) {
+        bestKl = kl;
+        try { localStorage.setItem('doom_best', bestKl); } catch(e) {}
+        document.getElementById('best').innerText = bestKl;
+      }
+      spawnEnemy();
+    }
+  }
+}
+
+setInterval(function() {
+  if (tDir !== 0) pa += tDir * 0.08;
+  if (mDir !== 0) {
+    var nx = px + Math.cos(pa) * mDir * 0.1, ny = py + Math.sin(pa) * mDir * 0.1;
+    if (getCell(nx, py) === '0') { px = nx; bob += 0.3; }
+    if (getCell(px, ny) === '0') { py = ny; bob += 0.3; }
+  }
+  if (Math.hypot(px - hx, py - hy) < 0.6 && hp < 100) {
+    hp = Math.min(100, hp + 30); document.getElementById('hp').innerText = hp; snd('heal');
+    var p = rndPos(); hx = p[0]; hy = p[1];
+  }
+  var dx = px - ex, dy = py - ey, d = Math.hypot(dx, dy);
+  if (d > 0.8) {
+    var spd = isBoss ? 0.018 : 0.025;
+    var nx = ex + (dx / d) * spd, ny = ey + (dy / d) * spd;
+    if (getCell(nx, ey) === '0') ex = nx; if (getCell(ex, ny) === '0') ey = ny;
+  } else if (cd <= 0) {
+    hp -= (isBoss ? 25 : 15); hFlash = 5; cd = 30; snd('hit');
+    if (hp <= 0) {
+      alert("ВЫ ПОГИБЛИ! Фраги: " + kl + " | Рекорд: " + bestKl);
+      hp = 100; kl = 0; px = 1.5; py = 1.5;
+      map = JSON.parse(JSON.stringify(baseMap));
+      document.getElementById('kl').innerText = 0;
+      spawnEnemy();
+    }
+    document.getElementById('hp').innerText = hp;
+  }
+  if (cd > 0) cd--;
+
+  var dirX = Math.cos(pa), dirY = Math.sin(pa), planeX = -dirY * 0.66, planeY = dirX * 0.66;
+  for (var y = H / 2 + 1; y < H; y++) {
+    var p = y - H / 2, rowDist = (0.5 * H) / p;
+    var stepX = rowDist * (2 * planeX) / W, stepY = rowDist * (2 * planeY) / W;
+    var fx = px + rowDist * (dirX - planeX), fy = py + rowDist * (dirY - planeY);
+    var shade = Math.max(0.12, 1 - rowDist / 7);
+    for (var x = 0; x < W; x++) {
+      var tx = Math.floor((fx - Math.floor(fx)) * 32) & 31, ty = Math.floor((fy - Math.floor(fy)) * 32) & 31;
+      var ti = (ty * 32 + tx) * 3, fi = (y * W + x) * 4, ci = ((H - y - 1) * W + x) * 4;
+      buf[fi] = texFloor[ti] * shade; buf[fi+1] = texFloor[ti+1] * shade; buf[fi+2] = texFloor[ti+2] * shade; buf[fi+3] = 255;
+      buf[ci] = texMetal[ti] * shade * 0.5; buf[ci+1] = texMetal[ti+1] * shade * 0.5; buf[ci+2] = texMetal[ti+2] * shade * 0.6; buf[ci+3] = 255;
+      fx += stepX; fy += stepY;
+    }
+  }
+
+  var zBuf = [];
+  for (var x = 0; x < W; x++) {
+    var camX = 2 * x / W - 1, rdx = dirX + planeX * camX, rdy = dirY + planeY * camX;
+    var mx = Math.floor(px), my = Math.floor(py), ddx = Math.abs(1 / rdx), ddy = Math.abs(1 / rdy);
+    var stepX, stepY, sdx, sdy, hit = 0, side = 0, wType = '1';
+    if (rdx < 0) { stepX = -1; sdx = (px - mx) * ddx; } else { stepX = 1; sdx = (mx + 1.0 - px) * ddx; }
+    if (rdy < 0) { stepY = -1; sdy = (py - my) * ddy; } else { stepY = 1; sdy = (my + 1.0 - py) * ddy; }
+    while (hit === 0) {
+      if (sdx < sdy) { sdx += ddx; mx += stepX; side = 0; } else { sdy += ddy; my += stepY; side = 1; }
+      wType = getCell(mx, my); if (wType !== '0') hit = 1;
+    }
+    var perpDist = (side === 0) ? (sdx - ddx) : (sdy - ddy); zBuf[x] = perpDist;
+    var lh = Math.floor(H / perpDist), ds = Math.max(0, Math.floor(-lh / 2 + H / 2)), de = Math.min(H - 1, Math.floor(lh / 2 + H / 2));
+    var wallX = (side === 0) ? (py + perpDist * rdy) : (px + perpDist * rdx); wallX -= Math.floor(wallX);
+    var tx = Math.floor(wallX * 32); if ((side === 0 && rdx > 0) || (side === 1 && rdy < 0)) tx = 31 - tx;
+    var shade = Math.max(0.15, 1 - perpDist / 8) * (side === 1 ? 0.72 : 1);
+    var tex = wType === '2' ? texMetal : (wType === '3' ? texDoor : texBrick);
+    for (var y = ds; y <= de; y++) {
+      var d = y * 256 - H * 128 + lh * 128, ty = Math.floor(((d * 32) / lh) / 256) & 31;
+      var ti = (ty * 32 + tx) * 3, bi = (y * W + x) * 4;
+      buf[bi] = tex[ti] * shade; buf[bi+1] = tex[ti+1] * shade; buf[bi+2] = tex[ti+2] * shade; buf[bi+3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+
+  var sp = [{x:ex,y:ey,t:1,d:Math.hypot(ex-px,ey-py)}, {x:hx,y:hy,t:2,d:Math.hypot(hx-px,hy-py)}].sort(function(a,b){return b.d-a.d;});
+  for (var i = 0; i < 2; i++) {
+    var s = sp[i], sx = s.x - px, sy = s.y - py, invDet = 1.0 / (planeX * dirY - dirX * planeY);
+    var transX = invDet * (dirY * sx - dirX * sy), transY = invDet * (-planeY * sx + planeX * sy);
+    if (transY > 0.2) {
+      var scrX = Math.floor((W / 2) * (1 + transX / transY)), spH = Math.abs(Math.floor(H / transY)), col = Math.max(0, Math.min(W - 1, scrX));
+      if (zBuf[col] > transY) {
+        if (s.t === 1) {
+          var scale = isBoss ? 1.25 : 1.0, h = spH * scale, w = h * 0.65, x0 = scrX - w / 2, t0 = H/2 - h/2;
+          ctx.fillStyle = eHit > 0 ? '#fff' : (isBoss ? '#416' : '#611'); ctx.fillRect(x0 + w*0.1, t0 + h*0.2, w*0.8, h*0.65);
+          ctx.fillStyle = eHit > 0 ? '#fff' : (isBoss ? '#72a' : '#922'); ctx.fillRect(x0 + w*0.2, t0 + h*0.25, w*0.6, h*0.4);
+          ctx.fillStyle = '#cba'; ctx.fillRect(x0 + w*0.15, t0 + h*0.05, w*0.12, h*0.2); ctx.fillRect(x0 + w*0.73, t0 + h*0.05, w*0.12, h*0.2);
+          ctx.fillStyle = isBoss ? '#0ff' : '#ff0'; ctx.fillRect(x0 + w*0.28, t0 + h*0.32, w*0.14, h*0.08); ctx.fillRect(x0 + w*0.58, t0 + h*0.32, w*0.14, h*0.08);
+          ctx.fillStyle = '#200'; ctx.fillRect(x0 + w*0.3, t0 + h*0.48, w*0.4, h*0.14);
+          if (isBoss) {
+            ctx.fillStyle = '#000'; ctx.fillRect(x0, t0 - 6, w, 4);
+            ctx.fillStyle = '#f00'; ctx.fillRect(x0, t0 - 6, w * (eHp / eMax), 4);
+          }
+        } else {
+          var bw = spH * 0.35, bx = scrX - bw / 2, by = H / 2 + spH * 0.15;
+          ctx.fillStyle = '#ccc'; ctx.fillRect(bx, by, bw, bw * 0.8);
+          ctx.fillStyle = '#0a0'; ctx.fillRect(bx + bw*0.4, by + bw*0.15, bw*0.2, bw*0.5); ctx.fillRect(bx + bw*0.25, by + bw*0.3, bw*0.5, bw*0.2);
+        }
+      }
+    }
+  }
+  if (eHit > 0) eHit--;
+
+  var by = Math.abs(Math.sin(bob)) * 4 + (sAnim > 0 ? 5 : 0);
+  if (wep === 0) {
+    if (sAnim > 0) {
+      ctx.fillStyle = '#fa0'; ctx.beginPath(); ctx.arc(W/2, H - 42 + by, 22, 0, 6.283); ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(W/2, H - 42 + by, 10, 0, 6.283); ctx.fill();
+      sAnim--;
+    }
+    ctx.fillStyle = '#222'; ctx.fillRect(W/2 - 14, H - 44 + by, 12, 46); ctx.fillRect(W/2 + 2, H - 44 + by, 12, 46);
+    ctx.fillStyle = '#555'; ctx.fillRect(W/2 - 11, H - 44 + by, 4, 46); ctx.fillRect(W/2 + 5, H - 44 + by, 4, 46);
+    ctx.fillStyle = '#532'; ctx.fillRect(W/2 - 18, H - 16 + by, 36, 20);
+  } else {
+    if (sAnim > 0) {
+      ctx.fillStyle = '#0af'; ctx.beginPath(); ctx.arc(W/2, H - 46 + by, 18, 0, 6.283); ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(W/2, H - 46 + by, 8, 0, 6.283); ctx.fill();
+      sAnim--;
+    }
+    ctx.fillStyle = '#345'; ctx.fillRect(W/2 - 12, H - 42 + by, 24, 44);
+    ctx.fillStyle = '#0cf'; ctx.fillRect(W/2 - 4, H - 38 + by, 8, 25);
+  }
+
+  ctx.fillStyle = wep === 0 ? '#0f0' : '#0cf'; ctx.fillRect(W/2 - 4, H/2, 9, 1); ctx.fillRect(W/2, H/2 - 4, 1, 9);
+
+  for (var y = 0; y < 10; y++) for (var x = 0; x < 10; x++) {
+    var cell = map[y][x];
+    ctx.fillStyle = cell === '0' ? 'rgba(0,0,0,0.5)' : (cell === '1' ? '#943' : (cell === '3' ? '#28f' : '#678'));
+    ctx.fillRect(4 + x * 4, 4 + y * 4, 3, 3);
+  }
+  ctx.fillStyle = '#0f0'; ctx.fillRect(3 + hx * 4, 3 + hy * 4, 3, 3);
+  ctx.fillStyle = isBoss ? '#d0f' : '#f00'; ctx.fillRect(3 + ex * 4, 3 + ey * 4, 3, 3);
+  ctx.fillStyle = '#fff'; ctx.fillRect(3 + px * 4, 3 + py * 4, 3, 3);
+  if (hFlash > 0) { ctx.fillStyle = 'rgba(200,0,0,0.45)'; ctx.fillRect(0, 0, W, H); hFlash--; }
+}, 35);
+</script>
+</body>
+</html>
